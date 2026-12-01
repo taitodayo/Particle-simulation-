@@ -57,6 +57,8 @@ h1 { font-family: var(--font-display); font-weight: 400; font-size: 1.5rem; line
 }
 
 .canvasbox { position: relative; border: 1px solid var(--line); background: var(--bg); line-height: 0; }
+.canvasbox:fullscreen { display: flex; align-items: center; justify-content: center; }
+.canvasbox:fullscreen #world { width: 100%; height: 100%; object-fit: contain; }
 #world { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; cursor: crosshair; touch-action: pan-y; }
 .badge { position: absolute; left: 10px; top: 10px; padding: 2px 10px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.6; }
 
@@ -156,6 +158,8 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
         <button class="btn" id="stepOne" type="button">1コマ進める</button>
         <button class="btn" id="rand" type="button">ランダム化</button>
         <button class="btn" id="reset" type="button">リセット</button>
+        <button class="btn" id="shot" type="button">画像で保存</button>
+        <button class="btn" id="full" type="button">全画面</button>
         <button class="switch" id="life" type="button" role="switch" aria-checked="true"><span class="knob" aria-hidden="true"></span><span id="lifeText">増減あり</span></button>
       </div>
       <div class="brush">
@@ -179,6 +183,9 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
           <span><i style="background:rgb(var(--neg))"></i>反発（−）</span>
           <span>行＝動かされる色 / 列＝影響する色</span>
         </div>
+        <p class="label" style="margin-top:14px"><span>プリセット</span></p>
+        <div class="chips" id="presets"></div>
+        <p class="note">選ぶと表が切り替わります。粒子はリセットされず、そのまま新しい法則で動き出します。</p>
       </section>
 
       <section class="panel" aria-label="パラメータ">
@@ -230,6 +237,7 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
         <div class="row">
           <button class="btn" id="copy" type="button">現在の値を書き出してコピー</button>
           <button class="btn" id="load" type="button">貼り付けた値を読み込む</button>
+          <button class="btn" id="share" type="button">共有リンクをコピー</button>
         </div>
         <p id="msg" role="status"></p>
         <p class="note">編集した表はこのブラウザに自動保存されます。</p>
@@ -582,7 +590,7 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
   const hooks = { range: () => { R = params.range; RMIN = R * 0.3; configGrid(); updateHint(); } };
   document.querySelectorAll('input[data-k]').forEach(el => {
     const k = el.dataset.k, out = $('o_' + k), f = fmts[el.dataset.fmt];
-    const sync = () => { params[k] = parseFloat(el.value); out.textContent = f(params[k]); if (hooks[k]) hooks[k](); };
+    const sync = () => { params[k] = parseFloat(el.value); out.textContent = f(params[k]); if (hooks[k]) hooks[k](); saveParams(); };
     el.addEventListener('input', sync); sync();
   });
   function makeSeg(id, items, get, set) {
@@ -591,10 +599,11 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
     items.forEach(([val, label]) => {
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = label;
-      b.addEventListener('click', () => { set(val); paint(); });
+      b.addEventListener('click', () => { set(val); paint(); saveParams(); });
       root.append(b); btns.push(b);
     });
     paint();
+    root._paint = paint;
   }
 
   // ---- brush ----
@@ -853,6 +862,91 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
       paintAll(); saveMatrix(); say('マトリクスを読み込みました。粒子はそのまま動き続けます。');
     } catch (e) { say('読み込めませんでした。8行×8列の数値（−1〜+1）のJSONを貼り付けてください。'); }
   });
+
+
+  // ---- presets: one-tap ecosystems ----
+  const PRESETS = [
+    { name: '追跡', make: chaseMatrix },
+    { name: '群れ', make() { A.fill(0); for (let i = 0; i < NC; i++) { A[i * NC + i] = 0.65; for (let j = 0; j < NC; j++) if (j !== i) A[i * NC + j] = -0.15; } } },
+    { name: '渦巻', make() { A.fill(0); for (let i = 0; i < NC; i++) { const nx = (i + 1) % NC, pv = (i + NC - 1) % NC; A[i * NC + i] = -0.3; A[i * NC + nx] = 0.85; A[nx * NC + i] = -0.7; A[i * NC + pv] = 0.15; } } },
+    { name: '捕食', make() { A.fill(0); for (let i = 0; i < NC; i++) { const nx = (i + 1) % NC, n2 = (i + 2) % NC; A[i * NC + i] = 0.15; A[i * NC + nx] = 1.0; A[nx * NC + i] = -1.0; A[i * NC + n2] = 0.25; } } },
+    { name: '細胞', make() { A.fill(0.05); for (let i = 0; i < NC; i++) { const nx = (i + 1) % NC, pv = (i + NC - 1) % NC; A[i * NC + i] = 0.5; A[i * NC + nx] = -0.6; A[i * NC + pv] = -0.6; } } }
+  ];
+  PRESETS.forEach(p => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = p.name;
+    b.addEventListener('click', () => { p.make(); paintAll(); saveMatrix(); say('プリセット「' + p.name + '」に切り替えました。'); });
+    $('presets').append(b);
+  });
+
+  // ---- parameter persistence (matrix already autosaves; sliders and world options now do too) ----
+  function saveParams() {
+    if (!window.__plReady) return;
+    try {
+      const o = {};
+      ['speed', 'strength', 'friction', 'noise', 'gain', 'decay', 'eat', 'mut', 'colors', 'range', 'trail', 'cap', 'init', 'skip', 'wrap', 'world'].forEach(k => { o[k] = params[k]; });
+      localStorage.setItem('particle-life-params-v1', JSON.stringify(o));
+    } catch (e) {}
+  }
+  function applyParams(o) {
+    if (!o) return;
+    document.querySelectorAll('input[data-k]').forEach(el => {
+      const k = el.dataset.k;
+      if (typeof o[k] === 'number' && isFinite(o[k])) { el.value = o[k]; el.dispatchEvent(new Event('input')); }
+    });
+    if (typeof o.wrap === 'boolean') { params.wrap = o.wrap; if ($('segWrap')._paint) $('segWrap')._paint(); }
+    if (typeof o.skip === 'number') { params.skip = o.skip; if ($('segSkip')._paint) $('segSkip')._paint(); }
+    if (typeof o.world === 'number' && o.world !== params.world && WORLDS[o.world]) {
+      params.world = o.world; W = WORLDS[o.world][0]; H = WORLDS[o.world][1];
+      configGrid(); resize(); updateHint();
+      if ($('segWorld')._paint) $('segWorld')._paint();
+    }
+  }
+
+  // ---- share link: matrix + parameters packed into the URL hash ----
+  function stateToHash() {
+    const o = { m: Array.from(A).map(v => Math.round(v * 100) / 100), p: {} };
+    ['speed', 'strength', 'friction', 'noise', 'gain', 'decay', 'eat', 'mut', 'colors', 'range', 'trail', 'cap', 'init', 'skip', 'wrap', 'world'].forEach(k => { o.p[k] = params[k]; });
+    return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  $('share').addEventListener('click', () => {
+    const url = location.origin + location.pathname + '#s=' + stateToHash();
+    const done = () => say('共有リンクをコピーしました。このURLを開くと、今の生態系がそのまま再現されます。');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, () => { $('json').value = url; say('共有リンクを下の欄に出しました。コピーして使ってください。'); });
+    else { $('json').value = url; say('共有リンクを下の欄に出しました。コピーして使ってください。'); }
+  });
+
+  // ---- screenshot & fullscreen ----
+  $('shot').addEventListener('click', () => {
+    draw();
+    if (canvas.toBlob) canvas.toBlob(b => {
+      if (!b) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = 'particle-ecosystem.png'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      say('今の画面をPNG画像で保存しました。');
+    });
+  });
+  $('full').addEventListener('click', () => {
+    const box = document.querySelector('.canvasbox');
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (box.requestFullscreen) box.requestFullscreen();
+  });
+
+  // ---- restore: a share link in the URL wins over the saved settings ----
+  let sharedState = null;
+  if (location.hash.indexOf('#s=') === 0) {
+    try { sharedState = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(3).replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { sharedState = null; }
+  }
+  if (sharedState && Array.isArray(sharedState.m) && sharedState.m.length === NC * NC) {
+    for (let k = 0; k < NC * NC; k++) A[k] = Math.max(-1, Math.min(1, +sharedState.m[k] || 0));
+    saveMatrix();
+    applyParams(sharedState.p);
+    say('共有リンクの生態系を読み込みました。');
+  } else {
+    try { const raw = localStorage.getItem('particle-life-params-v1'); if (raw) applyParams(JSON.parse(raw)); } catch (e) {}
+  }
+  window.__plReady = true;
 
   // ---- main loop ----
   if (!restoreMatrix()) chaseMatrix();
